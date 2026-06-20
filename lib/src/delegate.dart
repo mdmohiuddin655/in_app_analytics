@@ -4,32 +4,31 @@ import 'event.dart';
 
 /// Defines a delegate to handle analytics operations.
 ///
-/// Each public `Analytics` API maps to exactly one sink:
-/// - `Analytics.event` → [event]
-/// - `Analytics.log` and the function wrappers → [log]
-/// - `Analytics.warning` → [warning]
-/// - captured errors → [error] (with [widget] / [platform] hooks)
+/// Success is optional, failure is guaranteed:
+/// - `Analytics.event` (success) → [event]
+/// - `Analytics.log` and the function wrappers (success) → [log]
+/// - `Analytics.warning` (success) → [warning]
+/// - any failed event/operation → [failure] (must persist remotely)
+/// - captured errors → [error] (must persist remotely)
 ///
-/// Success/failure is carried on [AnalyticsEvent.success], so a failed
-/// `event` still arrives through [event]; inspect the flag to branch.
+/// The success sinks are only invoked while tracking is enabled and may be
+/// no-ops remotely. [failure] and [error] are invoked whenever a delegate
+/// exists, so failures are never dropped.
 abstract class AnalyticsDelegate {
-  /// Called to store an analytics event (successful or failed).
+  /// Stores a successful analytics event. Remote persistence is optional.
   Future<void> event(AnalyticsEvent event);
 
-  /// Called to store a plain log entry, including function-wrapper results.
+  /// Stores a successful log entry. Remote persistence is optional.
   Future<void> log(AnalyticsEvent event);
 
-  /// Called to store a captured error.
+  /// Stores any failed event or operation. Must persist remotely.
+  Future<void> failure(AnalyticsEvent event);
+
+  /// Stores a captured error. Must persist remotely.
   Future<void> error(AnalyticsError error);
 
-  /// Called to store a warning entry.
+  /// Stores a successful warning entry. Remote persistence is optional.
   Future<void> warning(AnalyticsEvent event) async {}
-
-  /// Legacy failure sink, no longer used by the default routing.
-  ///
-  /// Kept for backward compatibility and manual dispatch. Prefer inspecting
-  /// [AnalyticsEvent.success] inside [event] or [log] instead.
-  Future<void> failure(AnalyticsEvent event) async {}
 
   void platform(Object error, StackTrace stackTrace) {}
 

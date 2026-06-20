@@ -68,7 +68,11 @@ class Analytics {
     this.delegate,
   }) : _enabled = enabled;
 
+  /// Whether optional success tracking is active.
   bool get enabled => _enabled && delegate != null;
+
+  /// Whether failures and errors can be delivered to a delegate.
+  bool get _store => delegate != null;
 
   static Analytics? _i;
 
@@ -188,10 +192,43 @@ class Analytics {
     }
   }
 
-  /// Stores a captured error via [AnalyticsDelegate.error].
+  /// Routes an event to its sink.
+  ///
+  /// Success → the optional [success] sink (only while [enabled]).
+  /// Failure → [AnalyticsDelegate.failure] (whenever a delegate exists).
+  void _dispatch(
+    AnalyticsEvent event,
+    Future<void> Function(AnalyticsEvent event) success,
+  ) async {
+    try {
+      if (event.success) {
+        if (enabled) await success(event);
+      } else if (_store) {
+        await delegate!.failure(event);
+      }
+      _print(event);
+    } catch (msg) {
+      if (!logThrowEnabled) rethrow;
+      _logError(msg, name: event.name, icon: "⚠️", reason: event.reason);
+    }
+  }
+
+  void _event(AnalyticsEvent event) {
+    _dispatch(event, (e) => delegate!.event(e));
+  }
+
+  void _log(AnalyticsEvent event) {
+    _dispatch(event, (e) => delegate!.log(e));
+  }
+
+  void _warning(AnalyticsEvent event) {
+    _dispatch(event, (e) => delegate!.warning(e));
+  }
+
+  /// Stores a captured error via [AnalyticsDelegate.error]. Always delivered.
   void _error(AnalyticsError error, {String? icon}) async {
     try {
-      if (enabled) await delegate!.error(error);
+      if (_store) await delegate!.error(error);
       _logError(
         error.msg,
         name: "error",
@@ -205,45 +242,12 @@ class Analytics {
     }
   }
 
-  /// Stores an event via [AnalyticsDelegate.event] only.
-  void _event(AnalyticsEvent event) async {
-    try {
-      if (enabled) await delegate!.event(event);
-      _print(event);
-    } catch (msg) {
-      if (!logThrowEnabled) rethrow;
-      _logError(msg, name: event.name, icon: "⚠️", reason: event.reason);
-    }
-  }
-
-  /// Stores a log via [AnalyticsDelegate.log] only.
-  void _log(AnalyticsEvent event) async {
-    try {
-      if (enabled) await delegate!.log(event);
-      _print(event);
-    } catch (msg) {
-      if (!logThrowEnabled) rethrow;
-      _logError(msg, name: event.name, icon: "⚠️", reason: event.reason);
-    }
-  }
-
-  /// Stores a warning via [AnalyticsDelegate.warning] only.
-  void _warning(AnalyticsEvent event) async {
-    try {
-      if (enabled) await delegate!.warning(event);
-      _print(event);
-    } catch (msg) {
-      if (!logThrowEnabled) rethrow;
-      _logError(msg, name: event.name, icon: "⚠️", reason: event.reason);
-    }
-  }
-
   void _handleWidgetError(FlutterExceptionHandler? handler) {
     FlutterError.onError = (FlutterErrorDetails details) {
       _error(AnalyticsError.error(details, version: version));
       if (handler != null) handler(details);
       if (logThrowEnabled) FlutterError.presentError(details);
-      if (enabled) delegate!.widget(details);
+      if (_store) delegate!.widget(details);
     };
   }
 
@@ -251,7 +255,7 @@ class Analytics {
     PlatformDispatcher.instance.onError = (e, st) {
       _error(AnalyticsError.platform(e, st, version: version));
       if (handler != null) return handler(e, st);
-      if (enabled) delegate!.platform(e, st);
+      if (_store) delegate!.platform(e, st);
       return !logThrowEnabled;
     };
   }
@@ -302,9 +306,9 @@ class Analytics {
     i._handlePlatformError(platformError);
   }
 
-  /// Stores an analytics event via [AnalyticsDelegate.event] only.
+  /// Stores an analytics event.
   ///
-  /// `status` carries success/failure on [AnalyticsEvent.success].
+  /// Success → [AnalyticsDelegate.event] (optional). Failure → [AnalyticsDelegate.failure] (mandatory).
   static void event(
     String name, {
     String? reason,
@@ -330,7 +334,9 @@ class Analytics {
     }
   }
 
-  /// Stores a plain log via [AnalyticsDelegate.log] only.
+  /// Stores a plain log.
+  ///
+  /// Success → [AnalyticsDelegate.log] (optional). Failure → [AnalyticsDelegate.failure] (mandatory).
   static void log(
     String name,
     String reason, {
@@ -354,7 +360,9 @@ class Analytics {
     }
   }
 
-  /// Stores a warning via [AnalyticsDelegate.warning] only.
+  /// Stores a warning.
+  ///
+  /// Success → [AnalyticsDelegate.warning] (optional). Failure → [AnalyticsDelegate.failure] (mandatory).
   static void warning(
     String name,
     String reason, {
@@ -378,8 +386,8 @@ class Analytics {
     }
   }
 
-  /// Executes a synchronous function and logs the result via
-  /// [AnalyticsDelegate.log]. 🟢 on success, 🔴 on failure.
+  /// Executes a synchronous function. Success → [AnalyticsDelegate.log],
+  /// failure → [AnalyticsDelegate.failure]. 🟢 / 🔴.
   static void call(
     VoidCallback callback, {
     String? name,
@@ -412,8 +420,8 @@ class Analytics {
     }
   }
 
-  /// Executes an asynchronous function and logs the result via
-  /// [AnalyticsDelegate.log]. 🟢 on success, 🔴 on failure.
+  /// Executes an asynchronous function. Success → [AnalyticsDelegate.log],
+  /// failure → [AnalyticsDelegate.failure]. 🟢 / 🔴.
   static Future<void> callAsync(
     AsyncCallback callback, {
     String? name,
@@ -446,8 +454,8 @@ class Analytics {
     }
   }
 
-  /// Executes a synchronous function and logs the result via
-  /// [AnalyticsDelegate.log]. 🎯 on success, 🔥 on failure.
+  /// Executes a synchronous function. Success → [AnalyticsDelegate.log],
+  /// failure → [AnalyticsDelegate.failure]. 🎯 / 🔥.
   static T? execute<T extends Object?>(
     T? Function() callback, {
     String? name,
@@ -482,8 +490,8 @@ class Analytics {
     }
   }
 
-  /// Executes an asynchronous function and logs the result via
-  /// [AnalyticsDelegate.log]. 🎯 on success, 🔥 on failure.
+  /// Executes an asynchronous function. Success → [AnalyticsDelegate.log],
+  /// failure → [AnalyticsDelegate.failure]. 🎯 / 🔥.
   static Future<T?> future<T extends Object?>(
     Future<T?> Function() callback, {
     String? name,
@@ -518,8 +526,8 @@ class Analytics {
     }
   }
 
-  /// Executes a stream and logs the result via [AnalyticsDelegate.log].
-  /// 🚀 on success, ⚠️ on failure.
+  /// Executes a stream. Success → [AnalyticsDelegate.log],
+  /// failure → [AnalyticsDelegate.failure]. 🚀 / ⚠️.
   static Stream<T?> stream<T extends Object?>(
     Stream<T?> Function() callback, {
     String? name,
