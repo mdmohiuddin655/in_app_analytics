@@ -198,6 +198,9 @@ class AnalyticsEvent {
   /// The app version when the event was logged.
   final String? version;
 
+  /// Whether the underlying operation succeeded.
+  final bool success;
+
   /// An optional event message.
   final String? msg;
 
@@ -219,6 +222,7 @@ class AnalyticsEvent {
     required this.name,
     this.reason,
     this.time = 0,
+    this.success = true,
     this.sign,
     this.platform,
     this.version,
@@ -235,12 +239,14 @@ class AnalyticsEvent {
     String? sign,
     String? msg,
     String? version,
+    bool success = true,
     AnalyticsTrace? trace,
     Map<String, Object>? props,
   }) {
     return AnalyticsEvent._(
       platform: _platform,
       version: version,
+      success: success,
       time: DateTime.now().millisecondsSinceEpoch,
       name: name,
       reason: reason,
@@ -264,6 +270,7 @@ class AnalyticsEvent {
     final reason = source['reason'];
     final platform = source['platform'];
     final version = source['version'];
+    final success = source['success'];
     final sign = source['sign'];
     final msg = source['msg'];
     final props = source['props'];
@@ -273,6 +280,7 @@ class AnalyticsEvent {
       time: time is num ? time.toInt() : 0,
       platform: platform is String ? platform : null,
       version: version is String ? version : null,
+      success: success is bool ? success : true,
       reason: reason is String ? reason : null,
       sign: sign is String ? sign : null,
       msg: msg is String ? msg : null,
@@ -322,6 +330,7 @@ class AnalyticsEvent {
       if (time > 0) "time": time,
       if ((platform ?? '').isNotEmpty) "platform": platform,
       if ((version ?? '').isNotEmpty) "version": version,
+      "success": success,
       if ((reason ?? '').isNotEmpty) "reason": reason,
       if ((sign ?? '').isNotEmpty) "sign": sign,
       if ((msg ?? '').isNotEmpty) "msg": msg,
@@ -339,6 +348,7 @@ class AnalyticsEvent {
   String toString() {
     final at = file != null ? " @ $file" : "";
     final v = (version ?? '').isNotEmpty ? " (v$version)" : "";
-    return "$AnalyticsEvent($sign $name${reason != null ? "[$reason]" : ''}: $msg$at$v)";
+    final s = success ? '' : " !failed";
+    return "$AnalyticsEvent($sign $name${reason != null ? "[$reason]" : ''}$s: $msg$at$v)";
   }
 }

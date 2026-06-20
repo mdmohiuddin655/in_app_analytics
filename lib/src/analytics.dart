@@ -165,8 +165,30 @@ class Analytics {
     );
   }
 
-  /// Logs ❌ or 🔥 if sending fails
-  ///
+  /// Prints an event to the console based on its [AnalyticsEvent.success].
+  void _print(AnalyticsEvent event) {
+    if (event.success) {
+      _logSuccess(
+        event.msg,
+        name: event.name,
+        reason: event.reason,
+        icon: event.sign ?? "✅",
+        source: event.file,
+        version: event.version,
+      );
+    } else {
+      _logError(
+        event.msg,
+        name: event.name,
+        reason: event.reason,
+        icon: event.sign ?? "❌",
+        source: event.file,
+        version: event.version,
+      );
+    }
+  }
+
+  /// Stores a captured error via [AnalyticsDelegate.error].
   void _error(AnalyticsError error, {String? icon}) async {
     try {
       if (enabled) await delegate!.error(error);
@@ -183,89 +205,36 @@ class Analytics {
     }
   }
 
-  void _event(AnalyticsEvent event, bool success, {String? icon}) async {
+  /// Stores an event via [AnalyticsDelegate.event] only.
+  void _event(AnalyticsEvent event) async {
     try {
-      if (success) {
-        if (enabled) await delegate!.event(event);
-        _logSuccess(
-          event.msg,
-          name: event.name,
-          reason: event.reason,
-          icon: icon ?? event.sign ?? "✅",
-          source: event.file,
-          version: event.version,
-        );
-        return;
-      }
-      if (enabled) await delegate!.failure(event);
-      _logError(
-        event.msg,
-        name: event.name,
-        reason: event.reason,
-        icon: icon ?? event.sign ?? "❌",
-        source: event.file,
-        version: event.version,
-      );
+      if (enabled) await delegate!.event(event);
+      _print(event);
     } catch (msg) {
       if (!logThrowEnabled) rethrow;
       _logError(msg, name: event.name, icon: "⚠️", reason: event.reason);
     }
   }
 
-  void _log(
-    String name,
-    bool success, {
-    String? reason,
-    String? msg,
-    String? icon,
-    String? version,
-    AnalyticsTrace? trace,
-  }) async {
+  /// Stores a log via [AnalyticsDelegate.log] only.
+  void _log(AnalyticsEvent event) async {
     try {
-      if (success) {
-        if (enabled) {
-          await delegate!.log(AnalyticsEvent.create(
-            name,
-            msg: msg,
-            reason: reason,
-            sign: icon ?? "✅",
-            version: version,
-            trace: trace,
-          ));
-        }
-        _logSuccess(
-          msg,
-          name: name,
-          icon: icon ?? "👌",
-          reason: reason,
-          source: trace?.location,
-          version: version,
-        );
-        return;
-      }
-      if (enabled) {
-        await delegate!.failure(
-          AnalyticsEvent.create(
-            name,
-            reason: reason,
-            msg: msg,
-            sign: icon ?? "❌",
-            version: version,
-            trace: trace,
-          ),
-        );
-      }
-      _logError(
-        msg,
-        name: name,
-        icon: icon ?? "❌",
-        reason: reason,
-        source: trace?.location,
-        version: version,
-      );
+      if (enabled) await delegate!.log(event);
+      _print(event);
     } catch (msg) {
       if (!logThrowEnabled) rethrow;
-      _logError(msg, name: name, icon: "❌", reason: reason);
+      _logError(msg, name: event.name, icon: "⚠️", reason: event.reason);
+    }
+  }
+
+  /// Stores a warning via [AnalyticsDelegate.warning] only.
+  void _warning(AnalyticsEvent event) async {
+    try {
+      if (enabled) await delegate!.warning(event);
+      _print(event);
+    } catch (msg) {
+      if (!logThrowEnabled) rethrow;
+      _logError(msg, name: event.name, icon: "⚠️", reason: event.reason);
     }
   }
 
@@ -333,10 +302,9 @@ class Analytics {
     i._handlePlatformError(platformError);
   }
 
-  /// Logs ✅ normally, ⚠️ if fails
+  /// Stores an analytics event via [AnalyticsDelegate.event] only.
   ///
-  /// Logs an analytics event with optional [msg] and [props].
-  /// Status: true normally, false if fails
+  /// `status` carries success/failure on [AnalyticsEvent.success].
   static void event(
     String name, {
     String? reason,
@@ -344,64 +312,108 @@ class Analytics {
     bool status = true,
     String? icon,
     Map<String, Object>? props,
-  }) async {
+  }) {
     try {
-      i._event(
-        AnalyticsEvent.create(
-          name,
-          reason: reason,
-          msg: msg,
-          sign: icon,
-          props: props,
-          version: i.version,
-          trace: i._trace(),
-        ),
-        status,
-      );
+      i._event(AnalyticsEvent.create(
+        name,
+        reason: reason,
+        msg: msg,
+        sign: icon,
+        success: status,
+        props: props,
+        version: i.version,
+        trace: i._trace(),
+      ));
     } catch (msg) {
       if (i.logThrowEnabled) rethrow;
       i._logError(msg, name: name, icon: "⚠️");
     }
   }
 
-  /// Logs 🟢 on success, 🔴 on failure
-  ///
-  /// Executes an synchronous function and logs analytics results.
+  /// Stores a plain log via [AnalyticsDelegate.log] only.
+  static void log(
+    String name,
+    String reason, {
+    bool status = true,
+    String? msg,
+  }) {
+    final trace = i._trace();
+    try {
+      i._log(AnalyticsEvent.create(
+        name,
+        reason: reason,
+        msg: msg,
+        success: status,
+        sign: status ? '👌' : "❌",
+        version: i.version,
+        trace: trace,
+      ));
+    } catch (msg) {
+      if (i.logThrowEnabled) rethrow;
+      i._logError(msg, name: name, reason: reason, icon: "❌🟡");
+    }
+  }
+
+  /// Stores a warning via [AnalyticsDelegate.warning] only.
+  static void warning(
+    String name,
+    String reason, {
+    bool status = true,
+    String? msg,
+  }) {
+    final trace = i._trace();
+    try {
+      i._warning(AnalyticsEvent.create(
+        name,
+        reason: reason,
+        msg: msg,
+        success: status,
+        sign: status ? '🟡' : "⚠️",
+        version: i.version,
+        trace: trace,
+      ));
+    } catch (msg) {
+      if (i.logThrowEnabled) rethrow;
+      i._logError(msg, name: name, reason: reason, icon: "⚠️");
+    }
+  }
+
+  /// Executes a synchronous function and logs the result via
+  /// [AnalyticsDelegate.log]. 🟢 on success, 🔴 on failure.
   static void call(
     VoidCallback callback, {
     String? name,
     String? reason,
     String? msg,
-  }) async {
+  }) {
     final trace = i._trace();
     try {
       callback();
-      i._log(
+      i._log(AnalyticsEvent.create(
         name ?? 'call',
-        true,
         reason: reason,
         msg: msg,
-        icon: "🟢",
+        success: true,
+        sign: "🟢",
         version: i.version,
         trace: trace,
-      );
-    } catch (msg) {
+      ));
+    } catch (e) {
       if (i.logThrowEnabled) rethrow;
-      i._log(
+      i._log(AnalyticsEvent.create(
         name ?? 'call',
-        false,
         reason: reason,
-        msg: msg.toString(),
-        icon: "🔴",
+        msg: e.toString(),
+        success: false,
+        sign: "🔴",
         version: i.version,
         trace: trace,
-      );
+      ));
     }
   }
 
-  /// Logs 🟢 on success, 🔴 on failure
-  ///
-  /// Executes an asynchronous function and logs analytics results.
+  /// Executes an asynchronous function and logs the result via
+  /// [AnalyticsDelegate.log]. 🟢 on success, 🔴 on failure.
   static Future<void> callAsync(
     AsyncCallback callback, {
     String? name,
@@ -411,32 +423,31 @@ class Analytics {
     final trace = i._trace();
     try {
       await callback();
-      i._log(
+      i._log(AnalyticsEvent.create(
         name ?? 'call_async',
-        true,
         reason: reason,
         msg: msg,
-        icon: "🟢",
+        success: true,
+        sign: "🟢",
         version: i.version,
         trace: trace,
-      );
-    } catch (msg) {
+      ));
+    } catch (e) {
       if (i.logThrowEnabled) rethrow;
-      i._log(
+      i._log(AnalyticsEvent.create(
         name ?? 'call_async',
-        false,
         reason: reason,
-        msg: msg.toString(),
-        icon: "🔴",
+        msg: e.toString(),
+        success: false,
+        sign: "🔴",
         version: i.version,
         trace: trace,
-      );
+      ));
     }
   }
 
-  /// Logs 🎯 on success, 🔥 on failure
-  ///
-  /// Executes an synchronous function and logs analytics results.
+  /// Executes a synchronous function and logs the result via
+  /// [AnalyticsDelegate.log]. 🎯 on success, 🔥 on failure.
   static T? execute<T extends Object?>(
     T? Function() callback, {
     String? name,
@@ -446,34 +457,33 @@ class Analytics {
     final trace = i._trace();
     try {
       final result = callback();
-      i._log(
+      i._log(AnalyticsEvent.create(
         name ?? "execute",
-        true,
         reason: reason,
         msg: msg,
-        icon: '🎯',
+        success: true,
+        sign: '🎯',
         version: i.version,
         trace: trace,
-      );
+      ));
       return result;
-    } catch (msg) {
+    } catch (e) {
       if (i.logThrowEnabled) rethrow;
-      i._log(
+      i._log(AnalyticsEvent.create(
         name ?? "execute",
-        false,
         reason: reason,
-        msg: msg.toString(),
-        icon: "🔥",
+        msg: e.toString(),
+        success: false,
+        sign: "🔥",
         version: i.version,
         trace: trace,
-      );
+      ));
       return null;
     }
   }
 
-  /// Logs 🎯 on success, 🔥 on failure
-  ///
-  /// Executes an asynchronous function and logs analytics results.
+  /// Executes an asynchronous function and logs the result via
+  /// [AnalyticsDelegate.log]. 🎯 on success, 🔥 on failure.
   static Future<T?> future<T extends Object?>(
     Future<T?> Function() callback, {
     String? name,
@@ -483,34 +493,33 @@ class Analytics {
     final trace = i._trace();
     try {
       final result = await callback();
-      i._log(
+      i._log(AnalyticsEvent.create(
         name ?? "future",
-        true,
         reason: reason,
         msg: msg,
-        icon: '🎯',
+        success: true,
+        sign: '🎯',
         version: i.version,
         trace: trace,
-      );
+      ));
       return result;
-    } catch (msg) {
+    } catch (e) {
       if (i.logThrowEnabled) rethrow;
-      i._log(
+      i._log(AnalyticsEvent.create(
         name ?? "future",
-        false,
         reason: reason,
-        msg: msg.toString(),
-        icon: "🔥",
+        msg: e.toString(),
+        success: false,
+        sign: "🔥",
         version: i.version,
         trace: trace,
-      );
+      ));
       return null;
     }
   }
 
-  /// Logs 🚀 on success, ⚠️ on failure
-  ///
-  /// Executes an asynchronous function and logs analytics results.
+  /// Executes a stream and logs the result via [AnalyticsDelegate.log].
+  /// 🚀 on success, ⚠️ on failure.
   static Stream<T?> stream<T extends Object?>(
     Stream<T?> Function() callback, {
     String? name,
@@ -520,79 +529,27 @@ class Analytics {
     final trace = i._trace();
     try {
       yield* callback();
-      i._log(
+      i._log(AnalyticsEvent.create(
         name ?? "stream",
-        true,
         reason: reason,
         msg: msg,
-        icon: '🚀',
+        success: true,
+        sign: '🚀',
         version: i.version,
         trace: trace,
-      );
-    } catch (msg) {
+      ));
+    } catch (e) {
       if (i.logThrowEnabled) rethrow;
-      i._log(
+      i._log(AnalyticsEvent.create(
         name ?? "stream",
-        false,
         reason: reason,
-        msg: msg.toString(),
-        icon: "⚠️",
+        msg: e.toString(),
+        success: false,
+        sign: "⚠️",
         version: i.version,
         trace: trace,
-      );
+      ));
       yield null;
-    }
-  }
-
-  /// Logs 👌 normally, ❌ if delegate fails
-  ///
-  /// Logs a custom message to the analytics delegate.
-  static void log(
-    String name,
-    String reason, {
-    bool status = true,
-    String? msg,
-  }) async {
-    final trace = i._trace();
-    try {
-      i._log(
-        name,
-        status,
-        reason: reason,
-        msg: msg,
-        icon: status ? '👌' : "❌",
-        version: i.version,
-        trace: trace,
-      );
-    } catch (msg) {
-      if (i.logThrowEnabled) rethrow;
-      i._logError(msg, name: name, reason: reason, icon: "❌🟡");
-    }
-  }
-
-  /// Logs 🟡 normally, ❌ if delegate fails
-  ///
-  /// Logs a custom warning message to the analytics delegate.
-  static void warning(
-    String name,
-    String reason, {
-    bool status = true,
-    String? msg,
-  }) async {
-    final trace = i._trace();
-    try {
-      i._log(
-        name,
-        status,
-        reason: reason,
-        msg: msg,
-        icon: status ? '🟡' : "⚠️",
-        version: i.version,
-        trace: trace,
-      );
-    } catch (msg) {
-      if (i.logThrowEnabled) rethrow;
-      i._logError(msg, name: name, reason: reason, icon: "⚠️");
     }
   }
 }
