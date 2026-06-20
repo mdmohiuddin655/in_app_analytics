@@ -1,7 +1,9 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:in_app_analytics/analytics.dart';
+
+import 'models.dart';
+import 'trace.dart';
 
 /// Returns the current platform identifier as a string.
 /// Supported values: `web`, `wasm`, `android`, `ios`, `fuchsia`, `macos`, `windows`, `linux`.
@@ -49,13 +51,17 @@ enum AnalyticsErrorType {
   }
 }
 
-/// Represents an analytics error, including time, platform, and details.
+/// Represents an analytics error, including time, platform, version,
+/// source location and details.
 class AnalyticsError {
   /// The timestamp when the error occurred.
   final String? time;
 
   /// The platform where the error occurred.
   final String? platform;
+
+  /// The app version when the error occurred.
+  final String? version;
 
   /// The error message.
   final String? msg;
@@ -65,6 +71,9 @@ class AnalyticsError {
 
   /// Additional error details or stack trace.
   final String? details;
+
+  /// The resolved source frame that caused this error.
+  final AnalyticsTrace? trace;
 
   /// The type of the analytics error.
   final AnalyticsErrorType? type;
@@ -76,19 +85,23 @@ class AnalyticsError {
   const AnalyticsError({
     this.time,
     this.platform,
+    this.version,
     this.msg,
     this.sign,
     this.details,
+    this.trace,
     this.type,
   });
 
   /// Creates an error report from a [FlutterErrorDetails] object.
-  factory AnalyticsError.error(FlutterErrorDetails details) {
+  factory AnalyticsError.error(FlutterErrorDetails details, {String? version}) {
     return AnalyticsError(
       platform: _platform,
+      version: version,
       time: DateTime.now().toIso8601String(),
       msg: details.exception.toString(),
       details: details.exceptionAsString(),
+      trace: AnalyticsTrace.of(details.stack),
       sign: details.exception is AssertionError
           ? "🧨"
           : details.exception is Exception || details.exception is Error
@@ -101,14 +114,20 @@ class AnalyticsError {
   }
 
   /// Creates a platform-specific error report from an [exception] and [stackTrace].
-  factory AnalyticsError.platform(Object exception, StackTrace stackTrace) {
+  factory AnalyticsError.platform(
+    Object exception,
+    StackTrace stackTrace, {
+    String? version,
+  }) {
     return AnalyticsError(
       platform: _platform,
+      version: version,
       time: DateTime.now().toIso8601String(),
       type: AnalyticsErrorType.platform,
       sign: "🛑",
       msg: exception.toString(),
       details: stackTrace.toString(),
+      trace: AnalyticsTrace.of(stackTrace),
     );
   }
 
@@ -117,28 +136,38 @@ class AnalyticsError {
     if (source is! Map || source.isEmpty) return AnalyticsError.empty();
     final time = source['time'];
     final platform = source['platform'];
+    final version = source['version'];
     final msg = source['msg'];
     final sign = source['sign'];
     final details = source['details'];
     final type = source['type'];
+    final trace = source['trace'];
     return AnalyticsError(
       time: time is String ? time : null,
       platform: platform is String ? platform : null,
+      version: version is String ? version : null,
       msg: msg is String ? msg : null,
       sign: sign is String ? sign : null,
       details: details is String ? details : null,
+      trace: trace == null ? null : AnalyticsTrace.parse(trace),
       type: AnalyticsErrorType.parse(type),
     );
   }
+
+  /// A compact location pointing at the file that caused this error.
+  String? get file => trace?.location;
 
   /// Returns this object as a JSON-compatible [Map].
   Map<String, dynamic>? get json {
     final x = {
       if ((time ?? '').isNotEmpty) "time": time,
       if ((platform ?? '').isNotEmpty) "platform": platform,
+      if ((version ?? '').isNotEmpty) "version": version,
       if ((msg ?? '').isNotEmpty) "msg": msg,
       if ((sign ?? '').isNotEmpty) "sign": sign,
       if (type != null) "type": type?.name,
+      if ((file ?? '').isNotEmpty) "file": file,
+      if (trace?.json != null) "trace": trace?.json,
       if (details != null) "details": details,
     };
     return x.isEmpty ? null : x;
@@ -146,7 +175,9 @@ class AnalyticsError {
 
   @override
   String toString() {
-    return "$AnalyticsError($sign ${type?.name ?? 'error'}: $msg - $details)";
+    final at = file != null ? " @ $file" : "";
+    final v = (version ?? '').isNotEmpty ? " (v$version)" : "";
+    return "$AnalyticsError($sign ${type?.name ?? 'error'}: $msg$at$v - $details)";
   }
 }
 
@@ -164,11 +195,17 @@ class AnalyticsEvent {
   /// The platform where the event was logged.
   final String? platform;
 
+  /// The app version when the event was logged.
+  final String? version;
+
   /// An optional event message.
   final String? msg;
 
   /// The optional message sign.
   final String? sign;
+
+  /// The resolved source frame that emitted this event.
+  final AnalyticsTrace? trace;
 
   /// Optional custom event properties.
   final Map<String, Object>? props;
@@ -184,7 +221,9 @@ class AnalyticsEvent {
     this.time = 0,
     this.sign,
     this.platform,
+    this.version,
     this.msg,
+    this.trace,
     this.props,
     this.extra,
   });
@@ -195,15 +234,19 @@ class AnalyticsEvent {
     String? reason,
     String? sign,
     String? msg,
+    String? version,
+    AnalyticsTrace? trace,
     Map<String, Object>? props,
   }) {
     return AnalyticsEvent._(
       platform: _platform,
+      version: version,
       time: DateTime.now().millisecondsSinceEpoch,
       name: name,
       reason: reason,
       sign: sign ?? "✅",
       msg: msg,
+      trace: trace,
       props: props,
     );
   }
@@ -220,16 +263,20 @@ class AnalyticsEvent {
     final time = source['time'];
     final reason = source['reason'];
     final platform = source['platform'];
+    final version = source['version'];
     final sign = source['sign'];
     final msg = source['msg'];
     final props = source['props'];
+    final trace = source['trace'];
     return AnalyticsEvent._(
       name: name,
       time: time is num ? time.toInt() : 0,
       platform: platform is String ? platform : null,
+      version: version is String ? version : null,
       reason: reason is String ? reason : null,
       sign: sign is String ? sign : null,
       msg: msg is String ? msg : null,
+      trace: trace == null ? null : AnalyticsTrace.parse(trace),
       props: props is Map
           ? props.map((k, v) => MapEntry(k.toString(), v.toString()))
           : null,
@@ -263,6 +310,9 @@ class AnalyticsEvent {
     return Map.fromEntries(entries);
   }
 
+  /// A compact location pointing at the file that emitted this event.
+  String? get file => trace?.location;
+
   /// Returns this event as a JSON-compatible [Map].
   Map<String, dynamic>? get json {
     final props = _filter(this.props);
@@ -271,9 +321,12 @@ class AnalyticsEvent {
       if (name.isNotEmpty) "name": name,
       if (time > 0) "time": time,
       if ((platform ?? '').isNotEmpty) "platform": platform,
+      if ((version ?? '').isNotEmpty) "version": version,
       if ((reason ?? '').isNotEmpty) "reason": reason,
       if ((sign ?? '').isNotEmpty) "sign": sign,
       if ((msg ?? '').isNotEmpty) "msg": msg,
+      if ((file ?? '').isNotEmpty) "file": file,
+      if (trace?.json != null) "trace": trace?.json,
       if (props != null && props.isNotEmpty)
         "props": props
       else if (extra != null && extra.isNotEmpty)
@@ -284,6 +337,8 @@ class AnalyticsEvent {
 
   @override
   String toString() {
-    return "$AnalyticsEvent($sign $name${reason != null ? "[$reason]" : ''}: $msg)";
+    final at = file != null ? " @ $file" : "";
+    final v = (version ?? '').isNotEmpty ? " (v$version)" : "";
+    return "$AnalyticsEvent($sign $name${reason != null ? "[$reason]" : ''}: $msg$at$v)";
   }
 }

@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import 'delegate.dart';
 import 'event.dart';
+import 'trace.dart';
 
 /// The default analytics name identifier.
 const kAnalytics = "ANALYTICS";
@@ -25,6 +26,12 @@ class Analytics {
 
   /// Whether to include time in log entries.
   final bool showLogTime;
+
+  /// Whether to resolve the source file/line for each log, event and error.
+  final bool captureTrace;
+
+  /// The current app version attached to every log, event and error.
+  final String? version;
 
   /// Log level for error entries.
   final int? errorLogLevel;
@@ -52,6 +59,8 @@ class Analytics {
     this.showSuccessLogs = true,
     this.name = kAnalytics,
     this.showLogTime = false,
+    this.captureTrace = true,
+    this.version,
     this.errorLogLevel,
     this.successLogLevel,
     this.successSequenceNumber,
@@ -66,6 +75,9 @@ class Analytics {
   /// Returns the current [Analytics] instance.
   static Analytics get i => _i ??= Analytics._();
 
+  /// Resolves the caller's source frame when [captureTrace] is enabled.
+  AnalyticsTrace? _trace() => captureTrace ? AnalyticsTrace.current() : null;
+
   /// Writes a formatted log entry.
   void _logs(
     Object? msg, {
@@ -73,6 +85,8 @@ class Analytics {
     String? reason,
     String? status,
     String? icon,
+    String? source,
+    String? version,
     int? level,
     int? sequenceNumber,
   }) {
@@ -92,6 +106,12 @@ class Analytics {
     if (msg != null) {
       log = "$log:$msg";
     }
+    if (version != null && version.isNotEmpty) {
+      log = "$log (v$version)";
+    }
+    if (source != null && source.isNotEmpty) {
+      log = "$log\n   ↳ $source";
+    }
     dev.log(
       log,
       name: this.name,
@@ -101,7 +121,14 @@ class Analytics {
     );
   }
 
-  void _logSuccess(Object? msg, {String? name, String? reason, String? icon}) {
+  void _logSuccess(
+    Object? msg, {
+    String? name,
+    String? reason,
+    String? icon,
+    String? source,
+    String? version,
+  }) {
     if (!showSuccessLogs) return;
     _logs(
       msg,
@@ -109,12 +136,21 @@ class Analytics {
       reason: reason,
       icon: icon ?? "✅",
       name: name,
+      source: source,
+      version: version,
       level: successLogLevel,
       sequenceNumber: successSequenceNumber,
     );
   }
 
-  void _logError(Object? msg, {String? name, String? reason, String? icon}) {
+  void _logError(
+    Object? msg, {
+    String? name,
+    String? reason,
+    String? icon,
+    String? source,
+    String? version,
+  }) {
     if (!showLogs) return;
     _logs(
       msg,
@@ -122,6 +158,8 @@ class Analytics {
       reason: reason,
       icon: icon ?? "️️❌️",
       name: name,
+      source: source,
+      version: version,
       level: errorLogLevel,
       sequenceNumber: errorSequenceNumber,
     );
@@ -132,7 +170,13 @@ class Analytics {
   void _error(AnalyticsError error, {String? icon}) async {
     try {
       if (enabled) await delegate!.error(error);
-      _logError(error.msg, name: "error", icon: icon ?? error.sign ?? "❌");
+      _logError(
+        error.msg,
+        name: "error",
+        icon: icon ?? error.sign ?? "❌",
+        source: error.file,
+        version: error.version,
+      );
     } catch (msg) {
       if (!logThrowEnabled) rethrow;
       _logError(msg, name: "error", icon: "🔥");
@@ -148,6 +192,8 @@ class Analytics {
           name: event.name,
           reason: event.reason,
           icon: icon ?? event.sign ?? "✅",
+          source: event.file,
+          version: event.version,
         );
         return;
       }
@@ -157,6 +203,8 @@ class Analytics {
         name: event.name,
         reason: event.reason,
         icon: icon ?? event.sign ?? "❌",
+        source: event.file,
+        version: event.version,
       );
     } catch (msg) {
       if (!logThrowEnabled) rethrow;
@@ -170,6 +218,8 @@ class Analytics {
     String? reason,
     String? msg,
     String? icon,
+    String? version,
+    AnalyticsTrace? trace,
   }) async {
     try {
       if (success) {
@@ -179,9 +229,18 @@ class Analytics {
             msg: msg,
             reason: reason,
             sign: icon ?? "✅",
+            version: version,
+            trace: trace,
           ));
         }
-        _logSuccess(msg, name: name, icon: icon ?? "👌", reason: reason);
+        _logSuccess(
+          msg,
+          name: name,
+          icon: icon ?? "👌",
+          reason: reason,
+          source: trace?.location,
+          version: version,
+        );
         return;
       }
       if (enabled) {
@@ -191,10 +250,19 @@ class Analytics {
             reason: reason,
             msg: msg,
             sign: icon ?? "❌",
+            version: version,
+            trace: trace,
           ),
         );
       }
-      _logError(msg, name: name, icon: icon ?? "❌", reason: reason);
+      _logError(
+        msg,
+        name: name,
+        icon: icon ?? "❌",
+        reason: reason,
+        source: trace?.location,
+        version: version,
+      );
     } catch (msg) {
       if (!logThrowEnabled) rethrow;
       _logError(msg, name: name, icon: "❌", reason: reason);
@@ -203,7 +271,7 @@ class Analytics {
 
   void _handleWidgetError(FlutterExceptionHandler? handler) {
     FlutterError.onError = (FlutterErrorDetails details) {
-      _error(AnalyticsError.error(details));
+      _error(AnalyticsError.error(details, version: version));
       if (handler != null) handler(details);
       if (logThrowEnabled) FlutterError.presentError(details);
       if (enabled) delegate!.widget(details);
@@ -212,7 +280,7 @@ class Analytics {
 
   void _handlePlatformError(ErrorCallback? handler) {
     PlatformDispatcher.instance.onError = (e, st) {
-      _error(AnalyticsError.platform(e, st));
+      _error(AnalyticsError.platform(e, st, version: version));
       if (handler != null) return handler(e, st);
       if (enabled) delegate!.platform(e, st);
       return !logThrowEnabled;
@@ -225,6 +293,7 @@ class Analytics {
   /// ```dart
   /// Analytics.init(
   ///   enabled: true,
+  ///   version: "1.4.2+87",
   ///   delegate: MyAnalyticsDelegate(),
   /// );
   /// ```
@@ -235,6 +304,8 @@ class Analytics {
     bool showLogs = true,
     bool showSuccessLogs = true,
     bool showLogTime = false,
+    bool captureTrace = true,
+    String? version,
     int? errorLogLevel,
     int? errorSequenceNumber,
     int? successLogLevel,
@@ -250,6 +321,8 @@ class Analytics {
       showLogs: showLogs,
       showSuccessLogs: showSuccessLogs,
       showLogTime: showLogTime,
+      captureTrace: captureTrace,
+      version: version,
       errorLogLevel: errorLogLevel,
       errorSequenceNumber: errorSequenceNumber,
       successLogLevel: successLogLevel,
@@ -274,7 +347,15 @@ class Analytics {
   }) async {
     try {
       i._event(
-        AnalyticsEvent.create(name, msg: msg, sign: icon, props: props),
+        AnalyticsEvent.create(
+          name,
+          reason: reason,
+          msg: msg,
+          sign: icon,
+          props: props,
+          version: i.version,
+          trace: i._trace(),
+        ),
         status,
       );
     } catch (msg) {
@@ -292,9 +373,18 @@ class Analytics {
     String? reason,
     String? msg,
   }) async {
+    final trace = i._trace();
     try {
       callback();
-      i._log(name ?? 'call', true, reason: reason, msg: msg, icon: "🟢");
+      i._log(
+        name ?? 'call',
+        true,
+        reason: reason,
+        msg: msg,
+        icon: "🟢",
+        version: i.version,
+        trace: trace,
+      );
     } catch (msg) {
       if (i.logThrowEnabled) rethrow;
       i._log(
@@ -303,6 +393,8 @@ class Analytics {
         reason: reason,
         msg: msg.toString(),
         icon: "🔴",
+        version: i.version,
+        trace: trace,
       );
     }
   }
@@ -316,9 +408,18 @@ class Analytics {
     String? reason,
     String? msg,
   }) async {
+    final trace = i._trace();
     try {
       await callback();
-      i._log(name ?? 'call_async', true, reason: reason, msg: msg, icon: "🟢");
+      i._log(
+        name ?? 'call_async',
+        true,
+        reason: reason,
+        msg: msg,
+        icon: "🟢",
+        version: i.version,
+        trace: trace,
+      );
     } catch (msg) {
       if (i.logThrowEnabled) rethrow;
       i._log(
@@ -327,6 +428,8 @@ class Analytics {
         reason: reason,
         msg: msg.toString(),
         icon: "🔴",
+        version: i.version,
+        trace: trace,
       );
     }
   }
@@ -340,9 +443,18 @@ class Analytics {
     String? reason,
     String? msg,
   }) {
+    final trace = i._trace();
     try {
       final result = callback();
-      i._log(name ?? "execute", true, reason: reason, msg: msg, icon: '🎯');
+      i._log(
+        name ?? "execute",
+        true,
+        reason: reason,
+        msg: msg,
+        icon: '🎯',
+        version: i.version,
+        trace: trace,
+      );
       return result;
     } catch (msg) {
       if (i.logThrowEnabled) rethrow;
@@ -352,6 +464,8 @@ class Analytics {
         reason: reason,
         msg: msg.toString(),
         icon: "🔥",
+        version: i.version,
+        trace: trace,
       );
       return null;
     }
@@ -366,9 +480,18 @@ class Analytics {
     String? reason,
     String? msg,
   }) async {
+    final trace = i._trace();
     try {
       final result = await callback();
-      i._log(name ?? "future", true, reason: reason, msg: msg, icon: '🎯');
+      i._log(
+        name ?? "future",
+        true,
+        reason: reason,
+        msg: msg,
+        icon: '🎯',
+        version: i.version,
+        trace: trace,
+      );
       return result;
     } catch (msg) {
       if (i.logThrowEnabled) rethrow;
@@ -378,6 +501,8 @@ class Analytics {
         reason: reason,
         msg: msg.toString(),
         icon: "🔥",
+        version: i.version,
+        trace: trace,
       );
       return null;
     }
@@ -392,9 +517,18 @@ class Analytics {
     String? reason,
     String? msg,
   }) async* {
+    final trace = i._trace();
     try {
       yield* callback();
-      i._log(name ?? "stream", true, reason: reason, msg: msg, icon: '🚀');
+      i._log(
+        name ?? "stream",
+        true,
+        reason: reason,
+        msg: msg,
+        icon: '🚀',
+        version: i.version,
+        trace: trace,
+      );
     } catch (msg) {
       if (i.logThrowEnabled) rethrow;
       i._log(
@@ -403,6 +537,8 @@ class Analytics {
         reason: reason,
         msg: msg.toString(),
         icon: "⚠️",
+        version: i.version,
+        trace: trace,
       );
       yield null;
     }
@@ -417,8 +553,17 @@ class Analytics {
     bool status = true,
     String? msg,
   }) async {
+    final trace = i._trace();
     try {
-      i._log(name, status, reason: reason, msg: msg, icon: status ? '👌' : "❌");
+      i._log(
+        name,
+        status,
+        reason: reason,
+        msg: msg,
+        icon: status ? '👌' : "❌",
+        version: i.version,
+        trace: trace,
+      );
     } catch (msg) {
       if (i.logThrowEnabled) rethrow;
       i._logError(msg, name: name, reason: reason, icon: "❌🟡");
@@ -434,6 +579,7 @@ class Analytics {
     bool status = true,
     String? msg,
   }) async {
+    final trace = i._trace();
     try {
       i._log(
         name,
@@ -441,6 +587,8 @@ class Analytics {
         reason: reason,
         msg: msg,
         icon: status ? '🟡' : "⚠️",
+        version: i.version,
+        trace: trace,
       );
     } catch (msg) {
       if (i.logThrowEnabled) rethrow;
